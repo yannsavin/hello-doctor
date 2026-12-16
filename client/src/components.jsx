@@ -102,8 +102,8 @@ export function Logo({ light = true }) {
   return (
     <span className={'logo' + (light ? ' on-dark' : '')}>
       <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-        <circle cx="16" cy="16" r="15" fill="var(--luzzu)" />
-        <path d="M16 9v14M9 16h14" stroke="var(--sea)" strokeWidth="4.5" strokeLinecap="round" />
+        <rect x="1" y="1" width="30" height="30" rx="9" fill="var(--g-600)" />
+        <path d="M16 9v14M9 16h14" stroke="#fff" strokeWidth="4.5" strokeLinecap="round" />
       </svg>
       <span>hello doctor</span>
     </span>
@@ -256,10 +256,10 @@ export function MaltaMap({ pins = [], home, route, selectedId, onSelect, label =
     <svg viewBox={vb.map((n) => n.toFixed(1)).join(' ')} className={`malta-map ${className}`} role="img" aria-label={label} style={{ '--s': s }}>
       <defs>
         <pattern id="hd-waves" width="22" height="11" patternUnits="userSpaceOnUse">
-          <path d="M0 6 Q5.5 1 11 6 T22 6" fill="none" stroke="rgba(255,255,255,.09)" strokeWidth="1.1" />
+          <path d="M0 6 Q5.5 1 11 6 T22 6" fill="none" stroke="rgba(15,122,85,.10)" strokeWidth="1.1" />
         </pattern>
       </defs>
-      <rect x="-200" y="-200" width="764" height="710" fill="var(--sea)" />
+      <rect x="-200" y="-200" width="764" height="710" fill="var(--map-sea)" />
       <rect x="-200" y="-200" width="764" height="710" fill="url(#hd-waves)" />
       <path d={toPath(MALTA)} vectorEffect="non-scaling-stroke" className="land" />
       <path d={toPath(GOZO)} vectorEffect="non-scaling-stroke" className="land" />
