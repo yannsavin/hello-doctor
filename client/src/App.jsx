@@ -164,8 +164,26 @@ function NavIcon({ name }) {
   return <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d={paths[name]} fill="currentColor" /></svg>;
 }
 
+// Prototype: demo doctors answer by themselves while their patient has the app open.
+function useAutopilot(user) {
+  useEffect(() => {
+    if (user?.role !== 'patient') return undefined;
+    let running = false;
+    const tick = async () => {
+      if (running || document.hidden) return;
+      running = true;
+      try { await api('/autopilot', { method: 'POST' }); } catch { /* try again next tick */ }
+      running = false;
+    };
+    tick();
+    const t = setInterval(tick, 3000);
+    return () => clearInterval(t);
+  }, [user?.id, user?.role]);
+}
+
 function Shell() {
   const { user, logout } = useAuth();
+  useAutopilot(user);
   const nav = useNavigate();
   const items = NAV[user.role];
   return (

@@ -52,6 +52,8 @@ Open http://localhost:5173. The site uses the Firebase project configured in [.e
 - As soon as possible, or a time slot from the doctor's calendar.
 - In-app payment with price breakdown, refund if the doctor declines or the visit is cancelled.
 - Real map (OpenStreetMap + Leaflet): doctors drive to their visits along real roads (OSRM routing), live on every map. Demo trips run 10 times faster than real life.
+- Visit address picked with a pin on the map (or "Use my current location"); the street name is filled in from OpenStreetMap. All 68 local councils of Malta and Gozo plus main resorts.
+- Demo doctors on autopilot: while the patient has the app open, the seeded doctors accept, drive over, consult and leave a report marked as simulated. Doctors who sign up themselves are never on autopilot; the demo doctor account can still answer by hand.
 - Digital medical report and prescription after each visit (printable).
 - Ratings, "book the same doctor again", reporting a problem.
 - Subscription plans (Pay as you go / Care Monthly / Care Annual) that remove booking fees and give discounts.

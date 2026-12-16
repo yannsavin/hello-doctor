@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { DEMO_SPEED, travelMs } from '../../../shared/logic.js';
+import { findLocality, inMalta, nearestLocality } from '../../../shared/localities.js';
 import { useAuth } from '../App.jsx';
 import {
-  Avatar, ErrorText, Loading, LocalitySelect, MaltaMap, Notice, PaymentForm, PriceSummary, Stars, StatusBadge, Steps,
+  Avatar, ErrorText, Loading, LocalitySelect, LocationPicker, reverseAddress, MaltaMap, Notice, PaymentForm, PriceSummary, Stars, StatusBadge, Steps,
   SPECIALTY, SPECIALTY_SHORT, VISIT, euro, fmtDate, fmtDateTime, fmtTime, timeAgo, useLoad, useNow, live,
 } from '../components.jsx';
 
@@ -281,7 +282,9 @@ export function Book() {
   const [f, setF] = useState({
     specialty: 'gp', visitType: 'home', when: slotParam ? 'slot' : 'asap', slotId: slotParam || '',
     symptoms: '', locality: user.locality || '', address: user.address || '',
+    lat: user.lat ?? null, lng: user.lng ?? null,
   });
+  const [lookup, setLookup] = useState(false);
   const [quote, setQuote] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -307,12 +310,40 @@ export function Book() {
   const steps = mode === 'nearest' ? ['Visit', 'Your doctor', 'Details', 'Payment'] : ['Visit', 'Time', 'Details', 'Payment'];
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
+  // Visit address: a pin on the map fills in the locality and, when OpenStreetMap knows it, the street.
+  const pick = async ({ lat, lng }) => {
+    if (!inMalta(lat, lng)) { setError(new Error('Choose a place in Malta or Gozo.')); return; }
+    setError(null);
+    setF((x) => ({ ...x, lat, lng, locality: nearestLocality(lat, lng).name }));
+    setLookup(true);
+    const street = await reverseAddress(lat, lng);
+    setLookup(false);
+    if (street) setF((x) => (x.lat === lat && x.lng === lng ? { ...x, address: street } : x));
+  };
+  const chooseLocality = (name) => {
+    const loc = findLocality(name);
+    setF((x) => ({ ...x, locality: name, ...(loc ? { lat: loc.lat, lng: loc.lng } : {}) }));
+  };
+  const locate = () => {
+    if (!navigator.geolocation) { setError(new Error('Your browser cannot share your location. Tap the map instead.')); return; }
+    navigator.geolocation.getCurrentPosition(
+      (p) => pick({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => setError(new Error('We could not get your location. Tap the map instead.')),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  };
+
   const goNext = async () => {
     setError(null);
+    if (step === 0 && f.visitType === 'home' && (f.lat == null || !f.locality || f.address.trim().length < 3)) {
+      setError(new Error('Put the pin where the doctor should come and check the street address.'));
+      return;
+    }
     if (step === 0 && mode === 'nearest') {
       setBusy(true);
       try {
-        const { doctor: match } = await api(`/match?specialty=${f.specialty}&type=${f.visitType}`);
+        const at = f.visitType === 'home' ? `&lat=${f.lat}&lng=${f.lng}` : '';
+        const { doctor: match } = await api(`/match?specialty=${f.specialty}&type=${f.visitType}${at}`);
         setDoctor(match);
         setStep(1);
       } catch (e) { setError(e); }
@@ -322,7 +353,6 @@ export function Book() {
     if (step === 1 && mode === 'chosen' && f.when === 'slot' && !f.slotId) { setError(new Error('Choose a time.')); return; }
     if (step === 2) {
       if (f.symptoms.trim().length < 5) { setError(new Error('Describe your symptoms in a few words so the doctor can prepare.')); return; }
-      if (f.visitType === 'home' && (!f.locality || f.address.trim().length < 3)) { setError(new Error('Enter the address where the doctor should come.')); return; }
       setBusy(true);
       try {
         const q = await api('/quote', { method: 'POST', body: { doctorId: doctor.id, visitType: f.visitType } });
@@ -343,7 +373,8 @@ export function Book() {
         body: {
           doctorId: doctor.id, visitType: f.visitType, matchMode: mode,
           slotId: mode === 'chosen' && f.when === 'slot' ? f.slotId : null,
-          symptoms: f.symptoms, locality: f.locality, address: f.address, card,
+          symptoms: f.symptoms, locality: f.locality, address: f.address,
+          lat: f.visitType === 'home' ? f.lat : null, lng: f.visitType === 'home' ? f.lng : null, card,
         },
       });
       nav(`/app/visits/${appointment.id}`, { replace: true, state: { justBooked: true } });
@@ -388,6 +419,25 @@ export function Book() {
                 );
               })}
             </fieldset>
+            {f.visitType === 'home' && (
+              <fieldset className="where">
+                <legend>Where should the doctor come?</legend>
+                <p className="hint">Tap the map to put the pin on the exact place, or drag the pin. Zoom in with the + button.</p>
+                <button type="button" className="btn secondary sm locate-btn" onClick={locate}>Use my current location</button>
+                <LocationPicker value={f.lat != null ? { lat: f.lat, lng: f.lng } : null} onPick={pick} />
+                <div className="field-row picker-fields">
+                  <div className="field">
+                    <label htmlFor="b-loc">Locality</label>
+                    <LocalitySelect id="b-loc" value={f.locality} onChange={chooseLocality} required />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="b-addr">Street address, hotel or apartment</label>
+                    <input id="b-addr" value={f.address} onChange={(e) => set('address', e.target.value)} autoComplete="street-address" aria-describedby="addr-hint" />
+                    <p className="hint" id="addr-hint" role="status">{lookup ? 'Finding the street name…' : 'Add a house number, flat or hotel room if needed.'}</p>
+                  </div>
+                </div>
+              </fieldset>
+            )}
           </>
         )}
 
@@ -403,8 +453,8 @@ export function Book() {
               </div>
               {f.visitType === 'home' && <p className="match-eta"><strong>~{doctor.etaMinutes} min</strong><span>{doctor.distanceKm} km away</span></p>}
             </div>
-            {f.visitType === 'home' && user.lat != null && (
-              <MaltaMap pins={[{ ...doctor, label: doctor.name }]} home={{ lat: user.lat, lng: user.lng }} className="small" zoom />
+            {f.visitType === 'home' && f.lat != null && (
+              <MaltaMap pins={[{ ...doctor, label: doctor.name }]} home={{ lat: f.lat, lng: f.lng }} className="small" zoom />
             )}
             <p className="hint">The doctor confirms your request after you pay. If they decline, you get a full refund.</p>
           </div>
@@ -454,20 +504,10 @@ export function Book() {
                 placeholder="For example: high fever since yesterday, sore throat, I take blood pressure medication." aria-describedby="sym-hint" />
               <p className="hint" id="sym-hint">Only your doctor sees this.</p>
             </div>
-            {f.visitType === 'home' ? (
-              <>
-                <div className="field">
-                  <label htmlFor="b-loc">Locality</label>
-                  <LocalitySelect id="b-loc" value={f.locality} onChange={(v) => set('locality', v)} required />
-                </div>
-                <div className="field">
-                  <label htmlFor="b-addr">Street address, hotel or apartment</label>
-                  <input id="b-addr" value={f.address} onChange={(e) => set('address', e.target.value)} autoComplete="street-address" />
-                </div>
-              </>
-            ) : (
+            {f.visitType === 'video' && (
               <Notice>You'll get a video link once the doctor accepts. It works in your browser, no app to install.</Notice>
             )}
+            {f.visitType === 'home' && <p className="hint">The doctor comes to: <strong>{f.address}, {f.locality}</strong></p>}
             {(user.age >= 65 || user.reducedMobility) && (
               <p className="hint priority-hint">Your profile gives you priority: doctors see your request near the top of their list.</p>
             )}
@@ -626,7 +666,7 @@ export function VisitDetail() {
           <MaltaMap
             zoom
             className="small"
-            pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.doctor.lat, lng: a.doctor.lng, specialty: doctorSpecialty, online: true, label: a.doctor.name }]}
+            pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.status === 'in_progress' ? a.lat : a.doctor.lat, lng: a.status === 'in_progress' ? a.lng : a.doctor.lng, specialty: doctorSpecialty, online: true, label: a.doctor.name }]}
             home={{ lat: a.lat, lng: a.lng }}
             route={a.status === 'en_route' && track ? track.route : null}
             label="Map showing the doctor's position and your address"

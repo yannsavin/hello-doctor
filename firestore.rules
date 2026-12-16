@@ -35,7 +35,8 @@ service cloud.firestore {
                 && request.resource.data.doctor.ratingSum == 0
                 && request.resource.data.doctor.ratingCount == 0
                 && request.resource.data.doctor.completedCount == 0
-                && request.resource.data.doctor.pastConsultations == 0));
+                && request.resource.data.doctor.pastConsultations == 0
+                && !('autopilot' in request.resource.data.doctor)));
 
       // Editing your own profile (not your role, ID status, block status or ratings).
       allow update: if active() && uid() == id
@@ -49,6 +50,15 @@ service cloud.firestore {
         && request.resource.data.doctor.ratingCount == resource.data.doctor.ratingCount + 1
         && request.resource.data.doctor.ratingSum - resource.data.doctor.ratingSum >= 1
         && request.resource.data.doctor.ratingSum - resource.data.doctor.ratingSum <= 5;
+
+      // Demo doctors on autopilot (prototype only, set by the seed script): their patient's app
+      // plays the doctor's part, so it may update their trip, busy flag, position and visit count.
+      allow update: if active() && me().role == 'patient'
+        && resource.data.role == 'doctor' && resource.data.doctor.autopilot == true
+        && changed().hasOnly(['doctor', 'lat', 'lng'])
+        && request.resource.data.doctor.diff(resource.data.doctor).affectedKeys().hasOnly(['busy', 'trip', 'completedCount'])
+        && (!('completedCount' in request.resource.data.doctor.diff(resource.data.doctor).affectedKeys())
+            || request.resource.data.doctor.completedCount == resource.data.doctor.completedCount + 1);
 
       // Administrators: approve IDs, block accounts.
       allow update: if isAdmin()
@@ -84,6 +94,9 @@ service cloud.firestore {
 
       allow update: if active() && resource.data.doctorId == uid() && doctorMove();
       allow update: if active() && resource.data.patientId == uid() && patientMove();
+      // Prototype: a demo doctor on autopilot answers through their patient's app.
+      allow update: if active() && resource.data.patientId == uid()
+        && userData(resource.data.doctorId).doctor.autopilot == true && doctorMove();
 
       function validPrice(a, d) {
         let base = a.visitType == 'home' ? d.doctor.homeFee : d.doctor.videoFee;

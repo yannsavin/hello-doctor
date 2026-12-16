@@ -380,6 +380,59 @@ export function MaltaMap({ pins = [], home, route, selectedId, onSelect, label =
   return <div ref={el} className={`malta-map ${className}`} role="region" aria-label={label} />;
 }
 
+/** Street name for a point (OpenStreetMap Nominatim). Returns null if nothing useful is found. */
+export async function reverseAddress(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=en&lat=${lat}&lon=${lng}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    const a = j.address || {};
+    const street = [a.house_number, a.road || a.pedestrian || a.footway].filter(Boolean).join(' ');
+    return street || j.name || a.neighbourhood || null;
+  } catch { return null; }
+}
+
+/**
+ * Tap or click the map to drop the visit pin; drag it to adjust.
+ * value: {lat, lng} or null; onPick({lat, lng})
+ */
+export function LocationPicker({ value, onPick, label = 'Map: tap where the doctor should come' }) {
+  const el = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+
+  useEffect(() => {
+    const map = L.map(el.current, { scrollWheelZoom: false, tap: false, minZoom: 9, maxBounds: [[35.5, 13.8], [36.4, 15]], zoomSnap: 0.25 });
+    L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(map);
+    if (value) map.setView([value.lat, value.lng], 15); else map.fitBounds(MALTA_BOUNDS);
+    map.on('click', (e) => onPickRef.current({ lat: e.latlng.lat, lng: e.latlng.lng }));
+    mapRef.current = map;
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(el.current);
+    return () => { ro.disconnect(); map.remove(); markerRef.current = null; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !value) return;
+    const at = [value.lat, value.lng];
+    if (!markerRef.current) {
+      markerRef.current = L.marker(at, { icon: homeIcon(), draggable: true, title: 'Visit address. Drag to move it.', alt: 'Visit address' }).addTo(map);
+      markerRef.current.on('dragend', () => {
+        const p = markerRef.current.getLatLng();
+        onPickRef.current({ lat: p.lat, lng: p.lng });
+      });
+    } else {
+      markerRef.current.setLatLng(at);
+    }
+    if (!map.getBounds().pad(-0.15).contains(at)) map.setView(at, Math.max(map.getZoom(), 15));
+  }, [value?.lat, value?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <div ref={el} className="malta-map picker" role="region" aria-label={label} />;
+}
+
 // ---------- Payment (m-commerce) ----------
 
 export function PaymentForm({ cta, onPay, busy }) {

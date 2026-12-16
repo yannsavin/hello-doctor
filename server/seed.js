@@ -84,7 +84,7 @@ export async function seed() {
       ...userDoc({ role: 'doctor', name: d.name, email: d.email, locality: d.locality, phone: `+356 7900 ${String(1100 + i * 37).padStart(4, '0')}`, idType: 'maltese_id', idNumber: `${(234561 + i * 991) % 9999999}M`, joined: 150 - i * 5 }),
       doctor: {
         specialty: d.specialty, licenseNumber: `MMC-${4100 + i * 13}`, yearsExperience: d.years, bio: d.bio, languages: d.langs,
-        homeFee: d.home, videoFee: d.video, offersHome: true, offersVideo: !d.noVideo, online: d.online, busy: false,
+        homeFee: d.home, videoFee: d.video, offersHome: true, offersVideo: !d.noVideo, online: d.online, busy: false, autopilot: true,
         pastConsultations: d.past, completedCount: 0, ratingSum: 0, ratingCount: 0,
       },
     };

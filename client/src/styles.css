@@ -607,3 +607,12 @@ legend { font-family: var(--display); font-weight: 700; font-size: 1.15rem; padd
   body, .block { background: #fff; box-shadow: none; }
   .report { border: 0; }
 }
+
+/* ---------- Address picker ---------- */
+.where { margin-top: .4rem; }
+.where .hint { margin-top: 0; }
+.malta-map.picker { aspect-ratio: 4 / 3; border-radius: var(--r-lg); border: 1px solid var(--line); margin: .6rem 0 1rem; cursor: crosshair; }
+.malta-map.picker .leaflet-marker-draggable { cursor: grab; }
+.locate-btn { margin-bottom: .2rem; }
+.picker-fields { align-items: flex-start; }
+.picker-fields .field { flex: 1 1 14rem; }

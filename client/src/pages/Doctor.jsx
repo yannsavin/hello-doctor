@@ -180,7 +180,7 @@ export function DoctorVisit() {
           <MaltaMap
             zoom
             className="small"
-            pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.doctor.lat, lng: a.doctor.lng, specialty: doctorSpecialty, online: true, label: 'You' }]}
+            pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.status === 'in_progress' ? a.lat : a.doctor.lat, lng: a.status === 'in_progress' ? a.lng : a.doctor.lng, specialty: doctorSpecialty, online: true, label: 'You' }]}
             home={{ lat: a.lat, lng: a.lng }}
             route={a.status === 'en_route' && track ? track.route : null}
             label="Map showing your position and the patient's address"

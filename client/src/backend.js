@@ -10,7 +10,7 @@ import { auth, db } from './firebase.js';
 import {
   PLANS, quote, distanceKm, etaMinutes, travelMs, isGozo, priorityScore, chargeCard, checkIdFormat, newRoom,
 } from '../../shared/logic.js';
-import { LOCALITIES, findLocality } from '../../shared/localities.js';
+import { LOCALITIES, findLocality, inMalta, nearestLocality } from '../../shared/localities.js';
 
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -330,12 +330,16 @@ on('POST', '/appointments', async ({ body: b }) => {
 
   let address = null; let lat = u.lat; let lng = u.lng;
   if (visitType === 'home') {
-    const loc = findLocality(b.locality);
+    // The exact spot comes from the pin on the map; without a pin, the locality centre.
+    const pinLat = Number(b.lat); const pinLng = Number(b.lng);
+    const pinned = Number.isFinite(pinLat) && Number.isFinite(pinLng);
+    if (pinned && !inMalta(pinLat, pinLng)) fail(400, 'Choose a place in Malta or Gozo.');
+    const loc = findLocality(b.locality) || (pinned ? nearestLocality(pinLat, pinLng) : null);
     address = str(b.address, 200);
     if (!loc) fail(400, 'Choose the locality where the doctor should come.');
     if (address.length < 3) fail(400, 'Enter the street address where the doctor should come.');
-    address = `${address}, ${loc.name}`;
-    lat = loc.lat; lng = loc.lng;
+    if (!address.includes(loc.name)) address = `${address}, ${loc.name}`;
+    lat = pinned ? pinLat : loc.lat; lng = pinned ? pinLng : loc.lng;
   }
   const useSlot = !!b.slotId && matchMode === 'chosen';
   if (!useSlot && !doctor.online) fail(409, `${doctor.name} is offline right now. Choose a time slot or another doctor.`);
@@ -411,6 +415,51 @@ const TRANSITIONS = {
   patient: { pending: ['cancelled'], accepted: ['cancelled'] },
 };
 
+// Writes for one status change. `doc` is the doctor's user record when the doctor (or a demo
+// doctor on autopilot) makes the move, null when the patient cancels.
+function moveWrites(batch, a, doc, next) {
+  const patch = { status: next, updatedAt: now() };
+  const from = doc ? { lat: doc.lat, lng: doc.lng } : null;
+  if (next === 'en_route') {
+    // Snapshot where the doctor leaves from: the maps animate the trip from there.
+    Object.assign(patch, {
+      enRouteAt: now(),
+      etaMinutes: etaMinutes(distanceKm(from, a), isGozo(from) !== isGozo(a)),
+      'doctor.lat': from.lat, 'doctor.lng': from.lng,
+    });
+  }
+  batch.update(ref('appointments', a.id), patch);
+  if (doc && next === 'en_route') {
+    // Public trip on the doctor's profile so every map can show the car driving to the visit.
+    // It ends at the locality centre: the exact address stays private.
+    const dest = nearestLocality(a.lat, a.lng);
+    batch.update(ref('users', doc.id), {
+      'doctor.busy': true,
+      'doctor.trip': { from, to: { lat: dest.lat, lng: dest.lng }, startAt: patch.enRouteAt, durationMs: travelMs(patch.etaMinutes) },
+    });
+  }
+  if (doc && next === 'in_progress') {
+    const arrived = { 'doctor.busy': true, 'doctor.trip': null };
+    // The doctor is now at the patient's place.
+    if (a.visitType === 'home' && a.lat != null) Object.assign(arrived, { lat: a.lat, lng: a.lng });
+    batch.update(ref('users', doc.id), arrived);
+  }
+  if (next === 'declined' || next === 'cancelled') {
+    if (a.paymentId) batch.update(ref('payments', a.paymentId), { status: 'refunded' });
+    if (a.slotId) batch.update(ref('slots', a.slotId), { booked: false });
+  }
+}
+
+function completeWrites(batch, a, doc, report) {
+  batch.update(ref('appointments', a.id), {
+    status: 'completed', completedAt: now(), updatedAt: now(), report: { ...report, createdAt: now() },
+  });
+  const docPatch = { 'doctor.completedCount': increment(1), 'doctor.busy': false };
+  // After a home visit the doctor is at the patient's place: use it for the next arrival times.
+  if (a.visitType === 'home' && a.lat != null) Object.assign(docPatch, { lat: a.lat, lng: a.lng });
+  batch.update(ref('users', doc.id), docPatch);
+}
+
 on('POST', '/appointments/:id/status', async ({ params, body }) => {
   const u = await current('doctor', 'patient');
   const a = await getAppt(params.id, u);
@@ -419,38 +468,8 @@ on('POST', '/appointments/:id/status', async ({ params, body }) => {
   if (!Array.isArray(allowed)) allowed = allowed[a.visitType] || [];
   if (u.role === 'doctor' && a.doctorId !== u.id) fail(403, 'This visit belongs to another doctor.');
   if (!allowed.includes(next)) fail(409, `This visit is ${a.status.replace('_', ' ')} and can't be changed to ${next.replace('_', ' ')}.`);
-
   const batch = writeBatch(db);
-  const patch = { status: next, updatedAt: now() };
-  if (next === 'en_route') {
-    // Snapshot where the doctor leaves from: the patient's page animates the trip from there.
-    const from = { lat: u.lat, lng: u.lng };
-    Object.assign(patch, {
-      enRouteAt: now(),
-      etaMinutes: etaMinutes(distanceKm(from, a), isGozo(from) !== isGozo(a)),
-      'doctor.lat': from.lat, 'doctor.lng': from.lng,
-    });
-  }
-  batch.update(ref('appointments', a.id), patch);
-  if (u.role === 'doctor' && next === 'en_route') {
-    // Public trip on the doctor's profile so every map can show the car driving to the visit.
-    // Only the locality centre is shared (rounded), never the street address.
-    const r3 = (n) => Math.round(n * 1000) / 1000;
-    batch.update(ref('users', u.id), {
-      'doctor.busy': true,
-      'doctor.trip': { from: { lat: u.lat, lng: u.lng }, to: { lat: r3(a.lat), lng: r3(a.lng) }, startAt: patch.enRouteAt, durationMs: travelMs(patch.etaMinutes) },
-    });
-  }
-  if (u.role === 'doctor' && next === 'in_progress') {
-    const arrived = { 'doctor.busy': true, 'doctor.trip': null };
-    // The doctor is now at the patient's place.
-    if (a.visitType === 'home' && a.lat != null) Object.assign(arrived, { lat: a.lat, lng: a.lng });
-    batch.update(ref('users', u.id), arrived);
-  }
-  if (next === 'declined' || next === 'cancelled') {
-    if (a.paymentId) batch.update(ref('payments', a.paymentId), { status: 'refunded' });
-    if (a.slotId) batch.update(ref('slots', a.slotId), { booked: false });
-  }
+  moveWrites(batch, a, u.role === 'doctor' ? u : null, next);
   await batch.commit();
   return { appointment: serializeAppt(await getAppt(a.id, u)) };
 });
@@ -463,16 +482,53 @@ on('POST', '/appointments/:id/report', async ({ params, body: b }) => {
   const diagnosis = str(b.diagnosis, 300);
   if (diagnosis.length < 3) fail(400, 'Enter a diagnosis or reason for the visit.');
   const batch = writeBatch(db);
-  batch.update(ref('appointments', a.id), {
-    status: 'completed', completedAt: now(), updatedAt: now(),
-    report: { diagnosis, notes: str(b.notes) || null, prescription: str(b.prescription) || null, followUp: str(b.followUp, 300) || null, createdAt: now() },
+  completeWrites(batch, a, u, {
+    diagnosis, notes: str(b.notes) || null, prescription: str(b.prescription) || null, followUp: str(b.followUp, 300) || null,
   });
-  const docPatch = { 'doctor.completedCount': increment(1), 'doctor.busy': false };
-  // After a home visit the doctor is at the patient's place: use it for the next arrival times.
-  if (a.visitType === 'home' && a.lat != null) Object.assign(docPatch, { lat: a.lat, lng: a.lng });
-  batch.update(ref('users', u.id), docPatch);
   await batch.commit();
   return { ok: true };
+});
+
+// ---------- Demo doctors on autopilot ----------
+// In the prototype nobody is logged in as the other doctors, so doctors marked `autopilot`
+// answer by themselves while their patient has the app open: accept, drive over (10x speed),
+// consult, then leave a short report clearly marked as simulated.
+const AUTO = { accept: 5000, leave: 4000, consultHome: 25000, consultVideo: 40000 };
+
+function autopilotStep(a, t = Date.now()) {
+  const since = (iso) => t - new Date(iso).getTime();
+  if (a.status === 'pending' && since(a.createdAt) > AUTO.accept) return 'accepted';
+  if (a.status === 'accepted' && since(a.updatedAt) > AUTO.leave && (a.asap || since(a.scheduledAt) >= 0)) {
+    return a.visitType === 'home' ? 'en_route' : 'in_progress';
+  }
+  if (a.status === 'en_route' && a.enRouteAt && since(a.enRouteAt) > travelMs(a.etaMinutes)) return 'in_progress';
+  if (a.status === 'in_progress' && since(a.updatedAt) > (a.visitType === 'home' ? AUTO.consultHome : AUTO.consultVideo)) return 'completed';
+  return null;
+}
+
+on('POST', '/autopilot', async () => {
+  const u = await current('patient');
+  const active = (await list('appointments', eq('patientId', u.id)))
+    .filter((a) => ['pending', 'accepted', 'en_route', 'in_progress'].includes(a.status));
+  const moved = [];
+  for (const a of active) {
+    const next = autopilotStep(a);
+    if (!next) continue;
+    const doc = await get1('users', a.doctorId);
+    if (!doc?.doctor?.autopilot) continue;
+    const batch = writeBatch(db);
+    if (next === 'completed') {
+      completeWrites(batch, a, doc, {
+        diagnosis: 'Simulated consultation (demo doctor)',
+        notes: 'This prototype doctor answered automatically. In the real service your doctor writes this report after the visit.',
+        prescription: null, followUp: null,
+      });
+    } else {
+      moveWrites(batch, a, doc, next);
+    }
+    try { await batch.commit(); moved.push({ id: a.id, status: next }); } catch { /* another tab moved it first */ }
+  }
+  return { moved };
 });
 
 on('POST', '/appointments/:id/review', async ({ params, body }) => {
