@@ -2,14 +2,13 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth, homeFor } from '../App.jsx';
-import { Logo, MaltaMap, TextSizeToggle, EmergencyStrip, ErrorText, LocalitySelect, euro } from '../components.jsx';
+import { Logo, MaltaMap, useLoad, live, TextSizeToggle, EmergencyStrip, ErrorText, LocalitySelect, euro } from '../components.jsx';
 
 export function Landing() {
   const { user } = useAuth();
-  const [map, setMap] = useState(null);
+  const { data: map } = useLoad(() => api('/public/map'), [], 15000, live.doctors);
   const [plans, setPlans] = useState([]);
   useEffect(() => {
-    api('/public/map').then(setMap).catch(() => {});
     api('/plans').then((d) => setPlans(d.plans)).catch(() => {});
   }, []);
   const start = (path) => (user?.role === 'patient' ? path : user ? homeFor(user) : `/signup?next=${encodeURIComponent(path)}`);

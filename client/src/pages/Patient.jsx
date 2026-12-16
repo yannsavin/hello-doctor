@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
+import { DEMO_SPEED, travelMs } from '../../../shared/logic.js';
 import { useAuth } from '../App.jsx';
 import {
   Avatar, ErrorText, Loading, LocalitySelect, MaltaMap, Notice, PaymentForm, PriceSummary, Stars, StatusBadge, Steps,
@@ -89,7 +90,7 @@ export function Doctors() {
   const [filters, setFilters] = useState({ specialty: '', type: '', sort: 'recommended', online: false, q: '' });
   const [selected, setSelected] = useState(null);
   const qs = new URLSearchParams({ ...filters, online: filters.online ? '1' : '' }).toString();
-  const { data, error, loading } = useLoad(() => api('/doctors?' + qs), [qs], 15000);
+  const { data, error, loading } = useLoad(() => api('/doctors?' + qs), [qs], 15000, live.doctors);
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const doctors = data?.doctors || [];
 
@@ -134,7 +135,7 @@ export function Doctors() {
       </form>
 
       <div className="doctors-layout">
-        <div className="doctor-list" aria-live="polite">
+        <div className="doctor-list">
           <ErrorText error={error} />
           {loading && !data && <Loading />}
           {data && doctors.length === 0 && (
@@ -555,20 +556,26 @@ export function Timeline({ a }) {
   );
 }
 
-export function useTracking(a) {
+export function useTracking(a, specialty) {
   const now = useNow(1000);
   if (!a || a.status !== 'en_route' || !a.enRouteAt || !a.etaMinutes) return null;
-  const elapsed = (now - new Date(a.enRouteAt)) / 60000;
-  const progress = Math.min(0.97, elapsed / a.etaMinutes);
-  const left = Math.max(1, Math.ceil(a.etaMinutes - elapsed));
-  return { progress, left, arrival: new Date(new Date(a.enRouteAt).getTime() + a.etaMinutes * 60000).toISOString() };
+  const durationMs = travelMs(a.etaMinutes);
+  const start = new Date(a.enRouteAt).getTime();
+  const leftMs = Math.max(0, start + durationMs - now);
+  const secs = Math.ceil(leftMs / 1000);
+  return {
+    route: { from: { lat: a.doctor.lat, lng: a.doctor.lng }, to: { lat: a.lat, lng: a.lng }, startAt: a.enRouteAt, durationMs, specialty },
+    leftMs,
+    left: secs >= 60 ? `${Math.floor(secs / 60)} min ${String(secs % 60).padStart(2, '0')} s` : `${secs} s`,
+    arrival: new Date(start + durationMs).toISOString(),
+  };
 }
 
 export function VisitDetail() {
   const { id } = useParams();
   const { data, error, reload } = useLoad(() => api('/appointments/' + id), [id], 4000, () => live.visit(id));
   const [actionError, setActionError] = useState(null);
-  const track = useTracking(data?.appointment);
+  const track = useTracking(data?.appointment, data?.doctorSpecialty);
 
   if (error && !data) return <div className="page"><ErrorText error={error} /></div>;
   if (!data) return <div className="page"><Loading /></div>;
@@ -606,8 +613,11 @@ export function VisitDetail() {
             {a.status === 'accepted' && <p className="big-line">{a.doctor.name} accepted. They'll set off soon.</p>}
             {a.status === 'en_route' && track && (
               <>
-                <p className="big-line"><strong>{track.left} min</strong> away</p>
+                {track.leftMs > 0
+                  ? <p className="big-line"><strong>{track.left}</strong> away</p>
+                  : <p className="big-line"><strong>Arriving</strong> {a.doctor.name} is parking.</p>}
                 <p>Expected around {fmtTime(track.arrival)} at {a.address}</p>
+                <p className="demo-note">Demo: trips run {DEMO_SPEED} times faster than real life.</p>
               </>
             )}
             {a.status === 'in_progress' && <p className="big-line">{a.doctor.name} is with you.</p>}
@@ -618,7 +628,7 @@ export function VisitDetail() {
             className="small"
             pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.doctor.lat, lng: a.doctor.lng, specialty: doctorSpecialty, online: true, label: a.doctor.name }]}
             home={{ lat: a.lat, lng: a.lng }}
-            route={a.status === 'en_route' && track ? { from: { lat: a.doctor.lat, lng: a.doctor.lng }, to: { lat: a.lat, lng: a.lng }, progress: track.progress } : null}
+            route={a.status === 'en_route' && track ? track.route : null}
             label="Map showing the doctor's position and your address"
           />
         </section>

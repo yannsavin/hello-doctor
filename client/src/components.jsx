@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { LOCALITIES } from '../../shared/localities.js';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { tripProgress } from '../../shared/logic.js';
 import { db } from './firebase.js';
 
 export { LOCALITIES };
@@ -84,6 +87,7 @@ export function useLoad(fn, deps = [], ms = 0, watch = null) {
 /** Firestore targets used for real-time updates. */
 export const live = {
   visit: (id) => doc(db, 'appointments', String(id)),
+  doctors: () => query(collection(db, 'users'), where('role', '==', 'doctor')),
   myVisits: (user) => query(collection(db, 'appointments'), where(user.role === 'doctor' ? 'doctorId' : 'patientId', '==', user.id)),
 };
 
@@ -211,109 +215,169 @@ export function LocalitySelect({ id, value, onChange, required }) {
   );
 }
 
-// ---------- Map of Malta (signature element) ----------
+// ---------- Map of Malta (real map: OpenStreetMap via Leaflet) ----------
 
-const COS_LAT = 0.809; // cos(36°) keeps the island proportions right
-export const project = (lat, lng) => [(lng - 14.15) * 1000 * COS_LAT, (36.1 - lat) * 1000];
+const MALTA_BOUNDS = [[35.8, 14.18], [36.085, 14.58]];
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
-const MALTA = [[14.327, 35.988], [14.352, 35.992], [14.375, 35.975], [14.39, 35.962], [14.405, 35.962], [14.425, 35.958], [14.43, 35.945], [14.455, 35.94], [14.493, 35.925], [14.515, 35.906], [14.523, 35.902], [14.535, 35.893], [14.548, 35.888], [14.572, 35.865], [14.578, 35.858], [14.565, 35.825], [14.545, 35.835], [14.525, 35.82], [14.515, 35.805], [14.47, 35.815], [14.425, 35.828], [14.385, 35.855], [14.345, 35.905], [14.345, 35.92], [14.338, 35.935], [14.335, 35.96], [14.33, 35.982]];
-const GOZO = [[14.185, 36.035], [14.2, 36.055], [14.225, 36.07], [14.255, 36.078], [14.285, 36.075], [14.31, 36.065], [14.335, 36.045], [14.34, 36.03], [14.32, 36.02], [14.295, 36.015], [14.265, 36.012], [14.235, 36.018], [14.205, 36.022]];
-const COMINO = [[14.33, 36.01], [14.345, 36.015], [14.352, 36.006], [14.336, 36.0]];
+const CAR = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M5 11l1.6-4.2A2 2 0 0 1 8.5 5.5h7a2 2 0 0 1 1.9 1.3L19 11a2 2 0 0 1 2 2v4h-2v1.5a1.5 1.5 0 0 1-3 0V17H8v1.5a1.5 1.5 0 0 1-3 0V17H3v-4a2 2 0 0 1 2-2zm2.2 0h9.6l-1.2-3.3a.5.5 0 0 0-.5-.2h-6.2a.5.5 0 0 0-.5.2zM6.5 15a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4zm11 0a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z"/></svg>';
+const HOUSE = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></svg>';
 
-const toPath = (pts) =>
-  'M' + pts.map(([lng, lat]) => project(lat, lng).map((n) => n.toFixed(1)).join(' ')).join(' L') + 'Z';
+const pinIcon = (p, { selected, moving }) => L.divIcon({
+  className: 'map-pin-wrap',
+  html: `<span class="map-pin ${p.specialty || 'gp'}${p.online === false ? ' off' : ' on'}${selected ? ' sel' : ''}${moving ? ' moving' : ''}">${moving ? CAR : p.specialty === 'physio' ? 'P' : 'G'}</span>`,
+  iconSize: [30, 30],
+  iconAnchor: [15, 15],
+});
+const homeIcon = () => L.divIcon({ className: 'map-pin-wrap', html: `<span class="map-home">${HOUSE}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+
+// Road route between two points (OSRM, free OpenStreetMap router). Falls back to a straight line.
+const roadCache = new Map();
+function roadPath(from, to) {
+  const k = [from.lat, from.lng, to.lat, to.lng].map((n) => Number(n).toFixed(4)).join(',');
+  if (!roadCache.has(k)) {
+    roadCache.set(k, fetch(`https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const c = j?.routes?.[0]?.geometry?.coordinates;
+        return c?.length ? [[from.lat, from.lng], ...c.map(([lng, lat]) => [lat, lng]), [to.lat, to.lng]] : null;
+      })
+      .catch(() => null));
+  }
+  return roadCache.get(k);
+}
+
+/** Point at fraction p (0..1) of the path length, plus the path travelled so far. */
+function along(path, p) {
+  if (path.length < 2) return { pos: path[0], done: path };
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < path.length; i++) {
+    const d = Math.hypot(path[i][0] - path[i - 1][0], (path[i][1] - path[i - 1][1]) * 0.81);
+    seg.push(d); total += d;
+  }
+  let target = total * p;
+  for (let i = 0; i < seg.length; i++) {
+    if (target <= seg[i] || i === seg.length - 1) {
+      const t = seg[i] ? Math.min(1, target / seg[i]) : 1;
+      const a = path[i]; const b = path[i + 1];
+      const pos = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      return { pos, done: [...path.slice(0, i + 1), pos] };
+    }
+    target -= seg[i];
+  }
+  return { pos: path[path.length - 1], done: path };
+}
+
+function animate(movers) {
+  const now = Date.now();
+  for (const m of movers) {
+    const { pos, done } = along(m.path, tripProgress(m.trip, now));
+    m.marker.setLatLng(pos);
+    m.done.setLatLngs(done);
+  }
+}
 
 /**
- * pins: [{id, lat, lng, specialty, online, label}]
- * home: {lat, lng} patient position
- * route: {from:{lat,lng}, to:{lat,lng}, progress:0..1} live tracking
+ * Real map of Malta and Gozo.
+ * pins:  [{id, lat, lng, specialty, online, label, trip?}] — a pin with a trip drives to its visit
+ * home:  {lat, lng} visit address
+ * route: {from:{lat,lng}, to:{lat,lng}, startAt, durationMs} live tracking of one doctor
+ * trip:  {from, to, startAt, durationMs}; travel runs DEMO_SPEED times faster than real life.
  */
 export function MaltaMap({ pins = [], home, route, selectedId, onSelect, label = 'Map of Malta and Gozo', className = '', zoom = false }) {
-  // Optional zoom: frame the visit (doctor + patient) instead of the whole archipelago.
-  let vb = [0, 0, 364, 310];
-  if (zoom) {
-    const pts = [...pins, home, route?.from, route?.to].filter(Boolean).map((p) => project(p.lat, p.lng));
-    if (pts.length) {
-      const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
-      let w = Math.max(...xs) - Math.min(...xs) + 60;
-      let h = Math.max(...ys) - Math.min(...ys) + 60;
-      const ratio = 364 / 310;
-      if (w / h > ratio) h = w / ratio; else w = h * ratio;
-      w = Math.max(w, 140); h = Math.max(h, 140 / ratio);
-      const cx = (Math.max(...xs) + Math.min(...xs)) / 2; const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-      vb = [cx - w / 2, cy - h / 2, w, h];
+  const el = useRef(null);
+  const mapRef = useRef(null);
+  const layerRef = useRef(null);
+  const movers = useRef([]);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const fitted = useRef('');
+  const frame = useRef({ bounds: MALTA_BOUNDS, opts: {} }); // what the map should show after a resize
+
+  useEffect(() => {
+    const map = L.map(el.current, {
+      scrollWheelZoom: false,
+      dragging: !L.Browser.mobile,
+      tap: false,
+      minZoom: 9,
+      maxBounds: [[35.5, 13.8], [36.4, 15]],
+      zoomSnap: 0.25,
+    });
+    L.tileLayer(TILES, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(map);
+    map.fitBounds(MALTA_BOUNDS);
+    layerRef.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    const ro = new ResizeObserver(() => { map.invalidateSize(); map.fitBounds(frame.current.bounds, frame.current.opts); });
+    ro.observe(el.current);
+    const timer = setInterval(() => animate(movers.current), 200);
+    return () => { clearInterval(timer); ro.disconnect(); map.remove(); };
+  }, []);
+
+  const key = JSON.stringify([
+    pins.map((p) => [p.id, p.lat, p.lng, p.online, p.specialty, p.label, p.trip]),
+    home, route, selectedId, !!onSelect,
+  ]);
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = layerRef.current;
+    layer.clearLayers();
+    movers.current = [];
+    const pts = [];
+    let alive = true;
+
+    const addMover = (trip, marker) => {
+      const straight = [[trip.from.lat, trip.from.lng], [trip.to.lat, trip.to.lng]];
+      const rest = L.polyline(straight, { color: '#0a3d2e', weight: 4, opacity: 0.35, dashArray: '6 8', interactive: false }).addTo(layer);
+      const done = L.polyline([], { color: '#13915f', weight: 5, opacity: 0.9, interactive: false }).addTo(layer);
+      L.marker(straight[1], { icon: homeIcon(), keyboard: false, interactive: false }).addTo(layer);
+      const m = { trip, marker, path: straight, done };
+      movers.current.push(m);
+      pts.push(...straight);
+      roadPath(trip.from, trip.to).then((road) => {
+        if (!alive || !road) return;
+        m.path = road;
+        rest.setLatLngs(road);
+        animate([m]);
+      });
+    };
+
+    for (const p of pins) {
+      const interactive = !!onSelectRef.current;
+      const marker = L.marker([p.lat, p.lng], {
+        icon: pinIcon(p, { selected: p.id === selectedId, moving: !!p.trip }),
+        title: p.label, alt: p.label, keyboard: interactive, interactive,
+        zIndexOffset: p.id === selectedId ? 1000 : p.trip ? 500 : 0,
+      }).addTo(layer);
+      if (interactive) marker.on('click', () => onSelectRef.current?.(p.id));
+      pts.push([p.lat, p.lng]);
+      if (p.trip) addMover(p.trip, marker);
     }
-  }
-  const s = vb[2] / 364; // keep pins the same size on screen when zoomed
-  let traveller = null;
-  if (route) {
-    const [x1, y1] = project(route.from.lat, route.from.lng);
-    const [x2, y2] = project(route.to.lat, route.to.lng);
-    const p = Math.max(0, Math.min(1, route.progress ?? 0));
-    traveller = { x1, y1, x2, y2, x: x1 + (x2 - x1) * p, y: y1 + (y2 - y1) * p };
-  }
-  return (
-    <svg viewBox={vb.map((n) => n.toFixed(1)).join(' ')} className={`malta-map ${className}`} role="img" aria-label={label} style={{ '--s': s }}>
-      <defs>
-        <pattern id="hd-waves" width="22" height="11" patternUnits="userSpaceOnUse">
-          <path d="M0 6 Q5.5 1 11 6 T22 6" fill="none" stroke="rgba(15,122,85,.10)" strokeWidth="1.1" />
-        </pattern>
-      </defs>
-      <rect x="-200" y="-200" width="764" height="710" fill="var(--map-sea)" />
-      <rect x="-200" y="-200" width="764" height="710" fill="url(#hd-waves)" />
-      <path d={toPath(MALTA)} vectorEffect="non-scaling-stroke" className="land" />
-      <path d={toPath(GOZO)} vectorEffect="non-scaling-stroke" className="land" />
-      <path d={toPath(COMINO)} vectorEffect="non-scaling-stroke" className="land" />
-      {!zoom && <><text x="300" y="296" className="map-label">Malta</text><text x="40" y="20" className="map-label">Gozo</text></>}
+    if (route) {
+      const marker = L.marker([route.from.lat, route.from.lng], {
+        icon: pinIcon({ specialty: route.specialty }, { moving: true }), title: 'Doctor', keyboard: false, interactive: false, zIndexOffset: 800,
+      }).addTo(layer);
+      addMover(route, marker);
+    } else if (home) {
+      L.marker([home.lat, home.lng], { icon: homeIcon(), title: 'Visit address', keyboard: false, interactive: false }).addTo(layer);
+      pts.push([home.lat, home.lng]);
+    }
+    animate(movers.current);
 
-      {traveller && (
-        <g className="route">
-          <line vectorEffect="non-scaling-stroke" x1={traveller.x1} y1={traveller.y1} x2={traveller.x2} y2={traveller.y2} />
-          <line vectorEffect="non-scaling-stroke" className="done" x1={traveller.x1} y1={traveller.y1} x2={traveller.x} y2={traveller.y} />
-        </g>
-      )}
+    // Zoomed maps frame the visit; refit only when the framed points change, not on every tick.
+    if (zoom && pts.length) {
+      const fitKey = JSON.stringify(pts.map((x) => x.map((n) => n.toFixed(3))));
+      if (fitted.current !== fitKey) {
+        fitted.current = fitKey;
+        frame.current = { bounds: pts, opts: { padding: [36, 36], maxZoom: 15 } };
+        map.fitBounds(pts, frame.current.opts);
+      }
+    }
+    return () => { alive = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-      {pins.map((p) => {
-        const [x, y] = project(p.lat, p.lng);
-        const interactive = !!onSelect;
-        return (
-          <g
-            key={p.id}
-            transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(3)})`}
-            className={`pin ${p.specialty}${p.online ? '' : ' off'}${selectedId === p.id ? ' sel' : ''}${interactive ? ' interactive' : ''}`}
-            onClick={interactive ? () => onSelect(p.id) : undefined}
-            onKeyDown={interactive ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(p.id); } } : undefined}
-            tabIndex={interactive ? 0 : undefined}
-            role={interactive ? 'button' : undefined}
-            aria-label={p.label}
-          >
-            {p.online && <circle r="11" className="pulse" />}
-            <circle r="7.5" className="dot" />
-            <text y="3" textAnchor="middle">{p.specialty === 'physio' ? 'P' : 'G'}</text>
-            <title>{p.label}</title>
-          </g>
-        );
-      })}
-
-      {home && (() => {
-        const [x, y] = project(home.lat, home.lng);
-        return (
-          <g transform={`translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${s.toFixed(3)})`} className="home-pin">
-            <path d="M0 -12 L9 -4 L9 7 L-9 7 L-9 -4 Z" />
-            <title>Visit address</title>
-          </g>
-        );
-      })()}
-
-      {traveller && (
-        <g transform={`translate(${traveller.x.toFixed(1)} ${traveller.y.toFixed(1)}) scale(${s.toFixed(3)})`} className="traveller">
-          <circle r="9" />
-          <path d="M-4 1h8l-1.5-4h-5zM-4 1v3h8v-3" />
-          <title>Your doctor</title>
-        </g>
-      )}
-    </svg>
-  );
+  return <div ref={el} className={`malta-map ${className}`} role="region" aria-label={label} />;
 }
 
 // ---------- Payment (m-commerce) ----------

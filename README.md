@@ -51,7 +51,7 @@ Open http://localhost:5173. The site uses the Firebase project configured in [.e
 - GP or physiotherapist, home visit or video consultation (video room via Jitsi).
 - As soon as possible, or a time slot from the doctor's calendar.
 - In-app payment with price breakdown, refund if the doctor declines or the visit is cancelled.
-- Live tracking of the doctor on a map of Malta with countdown.
+- Real map (OpenStreetMap + Leaflet): doctors drive to their visits along real roads (OSRM routing), live on every map. Demo trips run 10 times faster than real life.
 - Digital medical report and prescription after each visit (printable).
 - Ratings, "book the same doctor again", reporting a problem.
 - Subscription plans (Pay as you go / Care Monthly / Care Annual) that remove booking fees and give discounts.
@@ -81,7 +81,7 @@ client/               React 18 + React Router (Vite), hosted on GitHub Pages
   src/backend.js      Business logic: booking, matching, payments, status changes, admin
   src/api.js          api('/route') entry point used by the pages
   src/pages/          Public, Patient, Doctor, Admin, Account screens
-  src/components.jsx  Map of Malta, payment form, real-time hook, shared UI
+  src/components.jsx  Real map of Malta (Leaflet), payment form, real-time hook, shared UI
 shared/               Pricing, matching/ETA, priority, payment checks, localities
 firestore.rules       Security rules (the "server-side" protection)
 server/               Admin scripts only (demo data, publish rules), using the Firebase Admin SDK

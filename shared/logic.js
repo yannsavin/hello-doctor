@@ -39,6 +39,16 @@ export function etaMinutes(km, crossesChannel = false) {
   return Math.max(5, Math.round(6 + (km / 32) * 60 + (crossesChannel ? 35 : 0)));
 }
 
+/** Prototype demo: doctors travel 10 times faster than real life so a trip can be watched live. */
+export const DEMO_SPEED = 10;
+export const travelMs = (etaMin) => Math.round((etaMin * 60000) / DEMO_SPEED);
+
+/** Progress (0..1) of a trip {startAt, durationMs} at a given time. */
+export function tripProgress(trip, now = Date.now()) {
+  if (!trip || !trip.durationMs) return 1;
+  return Math.max(0, Math.min(1, (now - new Date(trip.startAt).getTime()) / trip.durationMs));
+}
+
 export const isGozo = (p) => p && p.lat > 36.0;
 
 /** Triage priority used to sort doctor requests: elderly and reduced mobility first. */

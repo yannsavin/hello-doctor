@@ -8,7 +8,7 @@ import {
 import { createUserWithEmailAndPassword, deleteUser } from 'firebase/auth';
 import { auth, db } from './firebase.js';
 import {
-  PLANS, quote, distanceKm, etaMinutes, isGozo, priorityScore, chargeCard, checkIdFormat, newRoom,
+  PLANS, quote, distanceKm, etaMinutes, travelMs, isGozo, priorityScore, chargeCard, checkIdFormat, newRoom,
 } from '../../shared/logic.js';
 import { LOCALITIES, findLocality } from '../../shared/localities.js';
 
@@ -65,7 +65,7 @@ function serializeDoctor(u, origin) {
     id: u.id, name: u.name, locality: u.locality, lat: u.lat, lng: u.lng, specialty: d.specialty,
     yearsExperience: d.yearsExperience, bio: d.bio, languages: d.languages || [],
     homeFee: d.homeFee, videoFee: d.videoFee, offersHome: !!d.offersHome, offersVideo: !!d.offersVideo,
-    online: !!d.online, busy: !!d.busy,
+    online: !!d.online, busy: !!d.busy, trip: d.trip || null,
     rating: d.ratingCount ? Math.round((d.ratingSum / d.ratingCount) * 10) / 10 : null,
     reviewCount: d.ratingCount || 0,
     consultations: (d.pastConsultations || 0) + (d.completedCount || 0),
@@ -246,7 +246,7 @@ on('GET', '/public/map', async () => {
   return {
     online: rows.filter((r) => r.doctor.online).length,
     total: rows.length,
-    doctors: rows.map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, specialty: r.doctor.specialty, online: !!r.doctor.online, label: `${r.name}, ${r.locality}` })),
+    doctors: rows.map((r) => ({ id: r.id, lat: r.lat, lng: r.lng, specialty: r.doctor.specialty, online: !!r.doctor.online, trip: r.doctor.trip || null, label: `${r.name}, ${r.locality}` })),
   };
 });
 on('GET', '/localities', async () => ({ localities: LOCALITIES }));
@@ -432,7 +432,21 @@ on('POST', '/appointments/:id/status', async ({ params, body }) => {
     });
   }
   batch.update(ref('appointments', a.id), patch);
-  if (u.role === 'doctor' && (next === 'en_route' || next === 'in_progress')) batch.update(ref('users', u.id), { 'doctor.busy': true });
+  if (u.role === 'doctor' && next === 'en_route') {
+    // Public trip on the doctor's profile so every map can show the car driving to the visit.
+    // Only the locality centre is shared (rounded), never the street address.
+    const r3 = (n) => Math.round(n * 1000) / 1000;
+    batch.update(ref('users', u.id), {
+      'doctor.busy': true,
+      'doctor.trip': { from: { lat: u.lat, lng: u.lng }, to: { lat: r3(a.lat), lng: r3(a.lng) }, startAt: patch.enRouteAt, durationMs: travelMs(patch.etaMinutes) },
+    });
+  }
+  if (u.role === 'doctor' && next === 'in_progress') {
+    const arrived = { 'doctor.busy': true, 'doctor.trip': null };
+    // The doctor is now at the patient's place.
+    if (a.visitType === 'home' && a.lat != null) Object.assign(arrived, { lat: a.lat, lng: a.lng });
+    batch.update(ref('users', u.id), arrived);
+  }
   if (next === 'declined' || next === 'cancelled') {
     if (a.paymentId) batch.update(ref('payments', a.paymentId), { status: 'refunded' });
     if (a.slotId) batch.update(ref('slots', a.slotId), { booked: false });

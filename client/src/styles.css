@@ -239,28 +239,32 @@ legend { font-family: var(--display); font-weight: 700; font-size: 1.15rem; padd
 .site-footer .logo { color: #fff; }
 .site-footer p { margin: 0; font-size: .9rem; }
 
-/* ---------- Malta map ---------- */
-.malta-map { width: 100%; height: auto; }
-.malta-map .land { fill: var(--map-land); stroke: var(--map-edge); stroke-width: 1.5; stroke-linejoin: round; filter: drop-shadow(0 2px 3px rgba(10, 61, 46, .12)); }
-.malta-map .map-label { fill: #6f9384; font: 700 11px var(--display); letter-spacing: .06em; }
-.malta-map .pin .dot { fill: var(--g-600); stroke: #fff; stroke-width: 2; }
-.malta-map .pin.physio .dot { fill: var(--blue); }
-.malta-map .pin text { font: 800 8px var(--display); fill: #fff; pointer-events: none; }
-.malta-map .pin.off .dot { fill: #c3cfca; }
-.malta-map .pin.off text { fill: #5a6e66; }
-.malta-map .pin .pulse { fill: none; stroke: var(--g-500); stroke-width: 2; opacity: 0; animation: pulse 2.6s ease-out infinite; transform-origin: center; }
-.malta-map .pin.physio .pulse { stroke: var(--blue); }
-.malta-map .pin.interactive { cursor: pointer; }
-.malta-map .pin.interactive:focus { outline: none; }
-.malta-map .pin.interactive:focus .dot, .malta-map .pin.sel .dot { stroke: var(--g-900); stroke-width: 3; }
-.malta-map .pin.sel .dot { r: 9.5; }
-.malta-map .home-pin path { fill: var(--coral); stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
-.malta-map .route line { stroke: rgba(10, 61, 46, .4); stroke-width: 2.5; stroke-dasharray: 4 4; }
-.malta-map .route line.done { stroke: var(--g-600); stroke-dasharray: none; stroke-width: 3; }
-.malta-map .traveller circle { fill: var(--g-600); stroke: #fff; stroke-width: 2.5; }
-.malta-map .traveller path { fill: #fff; stroke: #fff; stroke-width: 1; }
-.malta-map.small { border-radius: var(--r-lg); }
-@keyframes pulse { 0% { opacity: .9; transform: scale(.6); } 100% { opacity: 0; transform: scale(1.6); } }
+/* ---------- Malta map (Leaflet + OpenStreetMap) ---------- */
+.malta-map { width: 100%; aspect-ratio: 364 / 310; position: relative; isolation: isolate; z-index: 0; overflow: hidden; background: #e6f2ee; font-family: var(--body); }
+.malta-map.small { border-radius: var(--r-lg); aspect-ratio: 4 / 3; }
+.malta-map .leaflet-control-attribution { font-size: 10px; background: rgba(255, 255, 255, .8); }
+.malta-map .leaflet-control-zoom { border: 0; box-shadow: var(--shadow); border-radius: 12px; overflow: hidden; }
+.malta-map .leaflet-control-zoom a { width: 34px; height: 34px; line-height: 34px; color: var(--g-800); }
+.malta-map .leaflet-tile-pane { filter: saturate(.85); }
+.map-pin-wrap { background: none; border: 0; }
+.map-pin-wrap:focus-visible { outline: none; }
+.map-pin-wrap:focus-visible .map-pin { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--g-900); }
+.map-pin {
+  position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--g-600); color: #fff; font: 800 13px var(--display); border: 2.5px solid #fff;
+  box-shadow: 0 3px 8px rgba(10, 61, 46, .35); transition: transform .15s;
+}
+.map-pin.physio { background: var(--blue); }
+.map-pin.off { background: #9aaaa3; }
+.map-pin.on::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--g-500); animation: pin-pulse 2.4s ease-out infinite; }
+.map-pin.physio.on::before { border-color: var(--blue); }
+.map-pin.moving { background: var(--g-900); }
+.map-pin.moving.physio { background: #155e92; }
+.map-pin.moving::before { border-color: #f2b01e; }
+.map-pin.sel { transform: scale(1.25); box-shadow: 0 0 0 3px var(--g-900), 0 4px 10px rgba(10, 61, 46, .4); }
+.map-home { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--coral); color: #fff; border: 2.5px solid #fff; box-shadow: 0 3px 8px rgba(0, 0, 0, .3); }
+@keyframes pin-pulse { 0% { opacity: .9; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.9); } }
+.demo-note { font-size: .85rem; opacity: .8; margin: 0; }
 
 /* ---------- Auth ---------- */
 .auth-page { min-height: 100vh; background: radial-gradient(50rem 30rem at 100% 0, var(--g-100), transparent 60%), var(--bg); }
@@ -556,7 +560,7 @@ legend { font-family: var(--display); font-weight: 700; font-size: 1.15rem; padd
   .audiences { grid-template-columns: 1fr; gap: 1rem; }
   .doctors-layout { grid-template-columns: 1fr; }
   .doctors-map { position: static; order: -1; }
-  .doctors-map .malta-map { max-height: 300px; }
+  .doctors-map .malta-map { aspect-ratio: 4 / 3; }
   .tracking { grid-template-columns: 1fr; }
 }
 

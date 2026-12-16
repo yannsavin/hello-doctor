@@ -57,7 +57,7 @@ service cloud.firestore {
 
       function doctorSelfEdit() {
         let d = request.resource.data.doctor.diff(resource.data.doctor).affectedKeys();
-        return d.hasOnly(['online', 'busy', 'bio', 'languages', 'homeFee', 'videoFee', 'offersHome', 'offersVideo', 'yearsExperience', 'completedCount'])
+        return d.hasOnly(['online', 'busy', 'trip', 'bio', 'languages', 'homeFee', 'videoFee', 'offersHome', 'offersVideo', 'yearsExperience', 'completedCount'])
           && (!('online' in d) || request.resource.data.doctor.online == false || resource.data.idStatus == 'verified')
           && (!('completedCount' in d) || request.resource.data.doctor.completedCount == resource.data.doctor.completedCount + 1);
       }

@@ -132,7 +132,7 @@ export function DoctorVisit() {
   const { data, error, reload } = useLoad(() => api('/appointments/' + id), [id], 5000, () => live.visit(id));
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const track = useTracking(data?.appointment);
+  const track = useTracking(data?.appointment, data?.doctorSpecialty);
 
   if (error && !data) return <div className="page"><ErrorText error={error} /></div>;
   if (!data) return <div className="page"><Loading /></div>;
@@ -172,7 +172,9 @@ export function DoctorVisit() {
       {a.visitType === 'home' && !['completed', 'declined', 'cancelled'].includes(a.status) && (
         <section className="tracking">
           <div className="tracking-info">
-            {a.status === 'en_route' && track ? <p className="big-line"><strong>{track.left} min</strong> to arrival</p> : <p className="big-line">About {a.etaMinutes} min drive</p>}
+            {a.status === 'en_route' && track
+              ? <p className="big-line">{track.leftMs > 0 ? <><strong>{track.left}</strong> to arrival</> : <strong>You're there</strong>}</p>
+              : <p className="big-line">About {a.etaMinutes} min drive</p>}
             <a className="btn secondary sm" href={mapsUrl} target="_blank" rel="noreferrer">Open directions</a>
           </div>
           <MaltaMap
@@ -180,7 +182,7 @@ export function DoctorVisit() {
             className="small"
             pins={a.status === 'en_route' ? [] : [{ id: a.doctor.id, lat: a.doctor.lat, lng: a.doctor.lng, specialty: doctorSpecialty, online: true, label: 'You' }]}
             home={{ lat: a.lat, lng: a.lng }}
-            route={a.status === 'en_route' && track ? { from: { lat: a.doctor.lat, lng: a.doctor.lng }, to: { lat: a.lat, lng: a.lng }, progress: track.progress } : null}
+            route={a.status === 'en_route' && track ? track.route : null}
             label="Map showing your position and the patient's address"
           />
         </section>
